@@ -11,11 +11,11 @@ disable-model-invocation: true
 Display a quick, scannable reference of the skills available to the user without modifying any files.
 
 ## Step 1: Discover Available Skills
-1. Read `AGENTS.md` in the current repository (if present) to see which skills and `references/<lang>.md` overlays are wired for this repo (plus any custom shortcuts).
+1. Read `AGENTS.md` in the current repository (if present) to see which skills and `references/` overlays (`languages/*.md`, `frameworks/*.md`) are wired for this repo (plus any custom shortcuts).
 2. Scan installed skill directories dynamically (do not hardcode skill names):
    - Global: `~/.gemini/config/skills/*/SKILL.md`, `~/.agents/skills/*/SKILL.md`, `~/.claude/skills/*/SKILL.md`, `~/.cursor/skills/*/SKILL.md`
    - Workspace: `.agents/skills/*/SKILL.md`, `.claude/skills/*/SKILL.md`, `.cursor/skills/*/SKILL.md`
-3. For each discovered skill (excluding `stack-help` itself), read only its YAML frontmatter (`name`, `description`, and `disable-model-invocation`), plus any `references/*.md` filenames (e.g., `best-code-practices/references/*.md`).
+3. For each discovered skill (excluding `stack-help` itself), read only its YAML frontmatter (`name`, `description`, and `disable-model-invocation`), plus any `references/**/*.md` filenames (e.g., `setup-guardrails/references/languages/*.md`, `references/frameworks/*.md`).
 4. If a skills directory contains `.ai-coding-stack.json` (written by the installer), use it to mark which skills belong to ai-coding-stack, their `source` (`ai-coding-stack`, `pstack`, `mattpocock`), and pinned `ref` (short 7-char SHA). Treat every other skill as **Other Installed Skills**. If a skill has `disable-model-invocation: true` in its frontmatter (or `allow_implicit_invocation: false` in `agents/openai.yaml`), note it as `manual` (requires `/<skill-name>` in Claude Code/Cursor or `$<skill-name>` in Codex; shortcuts also work in Antigravity).
 
 ## Step 2: Render the Reference Table

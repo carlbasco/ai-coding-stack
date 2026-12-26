@@ -12,6 +12,7 @@ TARGET="antigravity"
 DRY_RUN=false
 CUSTOM_ONLY=false
 INCLUDE_OPTIONAL=false
+PRUNE_MODE="none"
 MANIFEST_NAME=".ai-coding-stack.json"
 
 usage() {
@@ -19,15 +20,20 @@ usage() {
 Usage: ./install.sh [options]
 
 Options:
-  --target <ide>      Target IDE skills directory (also accepts --target=<ide>):
-                        antigravity  -> ~/.gemini/config/skills  (default)
-                        claude       -> ~/.claude/skills
-                        cursor       -> ~/.cursor/skills
-                        codex        -> ~/.agents/skills
-  --custom-only       Install only custom skills from this repo (skip upstream fetch)
-  --include-optional  Also install skills that overlap the target IDE's built-ins
-  --dry-run           Print planned actions without writing any files
-  -h, --help          Show this help message
+  --target <ide>       Target IDE skills directory (also accepts --target=<ide>):
+                         antigravity  -> ~/.gemini/config/skills  (default)
+                         claude       -> ~/.claude/skills
+                         cursor       -> ~/.cursor/skills
+                         codex        -> ~/.agents/skills
+  --custom-only        Install only custom skills from this repo (skip upstream fetch)
+  --include-optional   Also install skills that overlap the target IDE's built-ins
+  --prune[=backup|delete]
+                       Clean up previously stack-owned skills removed from stack.conf:
+                         --prune / --prune=backup  move to .ai-coding-stack-backups/
+                         --prune=delete            permanently delete
+                       (default: warn only and leave removed skills untouched)
+  --dry-run            Print planned actions without writing any files
+  -h, --help           Show this help message
 
 Existing skills with the same name that were not installed by ai-coding-stack
 are moved to <ide dir>/.ai-coding-stack-backups/<timestamp>/ instead of deleted.
@@ -55,6 +61,19 @@ while [[ $# -gt 0 ]]; do
       ;;
     --include-optional)
       INCLUDE_OPTIONAL=true
+      shift
+      ;;
+    --prune)
+      PRUNE_MODE="backup"
+      shift
+      ;;
+    --prune=*)
+      PRUNE_MODE="${1#*=}"
+      if [[ "$PRUNE_MODE" != "backup" && "$PRUNE_MODE" != "delete" ]]; then
+        echo "Error: invalid value '$PRUNE_MODE' for --prune (expected: backup or delete)" >&2
+        usage
+        exit 1
+      fi
       shift
       ;;
     --dry-run)
@@ -92,24 +111,141 @@ fi
 # Parse stack.conf into structured arrays (Bash 3.2 compatible).
 CUSTOM_SKILLS=()
 REPOS=()            # "label|url|ref"
+REPO_LABELS=()
 UPSTREAM_SKILLS=()  # "label|name|path"
 BUILTIN_OVERLAPS=() # "target:name=builtin"
+SEEN_SKILLS=()
+
+trim() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "$s"
+}
+
+validate_safe_name() {
+  local val="$1" kind="$2"
+  if [[ -z "$val" || "$val" == "." || "$val" == ".." || ! "$val" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "Error: invalid $kind name '$val' in $CONFIG_FILE" >&2
+    exit 1
+  fi
+}
+
+validate_rel_path() {
+  local val="$1" kind="$2"
+  if [[ -z "$val" || "$val" == /* || "$val" == ".." || "$val" == ../* || "$val" == */.. || "$val" == */../* ]]; then
+    echo "Error: invalid $kind path '$val' in $CONFIG_FILE" >&2
+    exit 1
+  fi
+}
+
+validate_commit_sha() {
+  local val="$1"
+  if [[ ! "$val" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Error: invalid pinned commit SHA '$val' in $CONFIG_FILE (expected 40 lowercase hex chars)" >&2
+    exit 1
+  fi
+}
+
+validate_target() {
+  local val="$1"
+  case "$val" in
+    antigravity|claude|cursor|codex) ;;
+    *)
+      echo "Error: unsupported target '$val' in $CONFIG_FILE (expected: antigravity, claude, cursor, codex)" >&2
+      exit 1
+      ;;
+  esac
+}
 
 while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
-  line="${raw_line%$'\r'}"
+  line="$(trim "${raw_line%$'\r'}")"
   [[ -z "$line" || "$line" == \#* ]] && continue
-  IFS='|' read -r kind f1 f2 f3 <<< "$line"
+  if [[ "$line" == *"|" ]]; then
+    echo "Error: malformed record (trailing '|') in $CONFIG_FILE: $line" >&2
+    exit 1
+  fi
+  IFS='|' read -r kind f1 f2 f3 extra <<< "$line"
+  if [[ -n "${extra:-}" ]]; then
+    echo "Error: too many fields in $CONFIG_FILE line: $line" >&2
+    exit 1
+  fi
   case "$kind" in
-    custom)  CUSTOM_SKILLS+=("$f1") ;;
-    repo)    REPOS+=("$f1|$f2|$f3") ;;
-    skill)   UPSTREAM_SKILLS+=("$f1|$f2|$f3") ;;
-    overlap) BUILTIN_OVERLAPS+=("$f1:$f2=$f3") ;;
+    custom)
+      if [[ -z "${f1:-}" || -n "${f2:-}" || -n "${f3:-}" ]]; then
+        echo "Error: malformed custom record in $CONFIG_FILE: $line" >&2
+        exit 1
+      fi
+      validate_safe_name "$f1" "custom skill"
+      for s in "${SEEN_SKILLS[@]+"${SEEN_SKILLS[@]}"}"; do
+        if [[ "$s" == "$f1" ]]; then
+          echo "Error: duplicate skill '$f1' in $CONFIG_FILE" >&2
+          exit 1
+        fi
+      done
+      SEEN_SKILLS+=("$f1")
+      CUSTOM_SKILLS+=("$f1")
+      ;;
+    repo)
+      if [[ -z "${f1:-}" || -z "${f2:-}" || -z "${f3:-}" ]]; then
+        echo "Error: malformed repo record in $CONFIG_FILE: $line" >&2
+        exit 1
+      fi
+      validate_safe_name "$f1" "repo label"
+      validate_commit_sha "$f3"
+      for r in "${REPO_LABELS[@]+"${REPO_LABELS[@]}"}"; do
+        if [[ "$r" == "$f1" ]]; then
+          echo "Error: duplicate repo label '$f1' in $CONFIG_FILE" >&2
+          exit 1
+        fi
+      done
+      REPO_LABELS+=("$f1")
+      REPOS+=("$f1|$f2|$f3")
+      ;;
+    skill)
+      if [[ -z "${f1:-}" || -z "${f2:-}" || -z "${f3:-}" ]]; then
+        echo "Error: malformed skill record in $CONFIG_FILE: $line" >&2
+        exit 1
+      fi
+      validate_safe_name "$f1" "repo label"
+      validate_safe_name "$f2" "skill"
+      validate_rel_path "$f3" "skill"
+      for s in "${SEEN_SKILLS[@]+"${SEEN_SKILLS[@]}"}"; do
+        if [[ "$s" == "$f2" ]]; then
+          echo "Error: duplicate skill '$f2' in $CONFIG_FILE" >&2
+          exit 1
+        fi
+      done
+      SEEN_SKILLS+=("$f2")
+      UPSTREAM_SKILLS+=("$f1|$f2|$f3")
+      ;;
+    overlap)
+      if [[ -z "${f1:-}" || -z "${f2:-}" || -z "${f3:-}" ]]; then
+        echo "Error: malformed overlap record in $CONFIG_FILE: $line" >&2
+        exit 1
+      fi
+      validate_target "$f1"
+      validate_safe_name "$f2" "overlap skill"
+      BUILTIN_OVERLAPS+=("$f1:$f2=$f3")
+      ;;
     *)
       echo "Error: unknown record type '$kind' in $CONFIG_FILE" >&2
       exit 1
       ;;
   esac
 done < "$CONFIG_FILE"
+
+for entry in "${UPSTREAM_SKILLS[@]+"${UPSTREAM_SKILLS[@]}"}"; do
+  IFS='|' read -r s_label s_name _ <<< "$entry"
+  found_repo=false
+  for r in "${REPO_LABELS[@]+"${REPO_LABELS[@]}"}"; do
+    [[ "$r" == "$s_label" ]] && found_repo=true && break
+  done
+  if ! $found_repo; then
+    echo "Error: skill '$s_name' references unknown repo '$s_label' in $CONFIG_FILE" >&2
+    exit 1
+  fi
+done
 
 MANIFEST_PATH="$DEST_DIR/$MANIFEST_NAME"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -142,6 +278,8 @@ on_exit() {
   exit "$status"
 }
 trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Returns 0 if a path exists on disk (including broken symlinks).
 path_exists() {
@@ -180,21 +318,25 @@ builtin_overlap() {
 }
 
 # Loads existing manifest entries into PREV_RECORDS and OWNED_NAMES using POSIX awk
-# (handles both pretty-printed and compact JSON without Bash 3.2 regex quirks).
+# (handles single-line, compact, and multi-line pretty-printed JSON without Bash 3.2 regex quirks).
 load_existing_manifest() {
   [[ -f "$MANIFEST_PATH" ]] || return 0
   local record name
   while IFS= read -r record; do
     [[ -z "$record" ]] && continue
-    PREV_RECORDS+=("$record")
     name="${record%%|*}"
+    if [[ -z "$name" || "$name" == "." || "$name" == ".." || ! "$name" =~ ^[A-Za-z0-9._-]+$ ]]; then
+      echo "Warning: ignoring unsafe skill name '$name' in $MANIFEST_PATH" >&2
+      continue
+    fi
+    PREV_RECORDS+=("$record")
     OWNED_NAMES+=("$name")
   done < <(
     awk '
-      function json_field(line, key,    re, s) {
+      function json_field(obj, key,    re, s) {
         re = "\"" key "\"[[:space:]]*:[[:space:]]*\"[^\"]*\""
-        if (match(line, re)) {
-          s = substr(line, RSTART, RLENGTH)
+        if (match(obj, re)) {
+          s = substr(obj, RSTART, RLENGTH)
           sub("^.*\"" key "\"[[:space:]]*:[[:space:]]*\"", "", s)
           sub("\"$", "", s)
           return s
@@ -203,13 +345,23 @@ load_existing_manifest() {
       }
       {
         sub(/\r$/, "")
-        n = json_field($0, "name")
-        if (n != "") {
-          print n "|" json_field($0, "source") "|" json_field($0, "ref")
+        buf = buf " " $0
+      }
+      END {
+        while (match(buf, /\{[^{}]*\}/)) {
+          obj = substr(buf, RSTART, RLENGTH)
+          buf = substr(buf, RSTART + RLENGTH)
+          n = json_field(obj, "name")
+          if (n != "") {
+            print n "|" json_field(obj, "source") "|" json_field(obj, "ref")
+          }
         }
       }
     ' "$MANIFEST_PATH"
   )
+  if [[ ${#PREV_RECORDS[@]} -eq 0 ]] && ! grep -q '"skills"' "$MANIFEST_PATH" 2>/dev/null; then
+    echo "Warning: ignoring unreadable manifest at $MANIFEST_PATH" >&2
+  fi
 }
 
 owned_by_stack() {
@@ -255,18 +407,24 @@ install_skill() {
       rm -rf "$dst"
     else
       mkdir -p "$BACKUP_DIR"
-      mv "$dst" "$BACKUP_DIR/$name"
-      echo "  [backup] existing $name -> $BACKUP_DIR/$name"
+      local backup_dst="$BACKUP_DIR/$name"
+      if path_exists "$backup_dst"; then
+        backup_dst="$BACKUP_DIR/$name-$$"
+      fi
+      mv "$dst" "$backup_dst"
+      echo "  [backup] existing $name -> $backup_dst"
     fi
   fi
   mv "$staged" "$dst"
   echo "  installed $name"
 
+  OWNED_NAMES+=("$name")
   INSTALLED_RECORDS+=("$name|$source_label|$ref")
 }
 
 fetch_repo() {
   local label="$1" repo_url="$2" ref="$3"
+  shift 3
   ensure_tmp_dir
   local dir="$TMP_DIR/src/$label"
   local log="$TMP_DIR/git-$label.log"
@@ -275,7 +433,7 @@ fetch_repo() {
     git -c init.defaultBranch=main init --quiet "$dir" &&
       git -C "$dir" remote add origin "$repo_url" &&
       git -C "$dir" fetch --quiet --depth 1 --filter=blob:none origin "$ref" &&
-      git -C "$dir" sparse-checkout set skills &&
+      git -C "$dir" sparse-checkout set -- "$@" &&
       git -C "$dir" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
   } >"$log" 2>&1; then
     cat "$log" >&2
@@ -293,24 +451,75 @@ fetch_repo() {
 
 install_from_repo() {
   local label="$1" repo_url="$2" ref="$3"
-  local repo_skills=() entry s_label s_name s_path
+  local repo_skills=() repo_paths=() entry s_label s_name s_path
   for entry in "${UPSTREAM_SKILLS[@]+"${UPSTREAM_SKILLS[@]}"}"; do
     IFS='|' read -r s_label s_name s_path <<< "$entry"
-    [[ "$s_label" == "$label" ]] && repo_skills+=("$s_name|$s_path")
+    if [[ "$s_label" == "$label" ]]; then
+      repo_skills+=("$s_name|$s_path")
+      repo_paths+=("$s_path")
+    fi
   done
 
   echo ""
   echo "==> Fetching curated skills from $label @ ${ref:0:7} (${#repo_skills[@]})"
+  [[ ${#repo_skills[@]} -eq 0 ]] && return
 
   local clone_dir=""
   if ! $DRY_RUN; then
-    fetch_repo "$label" "$repo_url" "$ref"
+    fetch_repo "$label" "$repo_url" "$ref" "${repo_paths[@]}"
     clone_dir="$TMP_DIR/src/$label"
   fi
 
   for entry in "${repo_skills[@]+"${repo_skills[@]}"}"; do
     IFS='|' read -r s_name s_path <<< "$entry"
     install_skill "$clone_dir/$s_path" "$s_name" "$label" "$ref"
+  done
+}
+
+PRUNED_NAMES=()
+
+handle_stale_skills() {
+  local stale=() rec name dst backup_dst
+  for rec in "${PREV_RECORDS[@]+"${PREV_RECORDS[@]}"}"; do
+    name="${rec%%|*}"
+    contains "$name" "${SEEN_SKILLS[@]+"${SEEN_SKILLS[@]}"}" && continue
+    path_exists "$DEST_DIR/$name" || continue
+    stale+=("$name")
+  done
+  [[ ${#stale[@]} -eq 0 ]] && return 0
+
+  if [[ "$PRUNE_MODE" == "none" ]]; then
+    echo "" >&2
+    echo "Warning: ${#stale[@]} previously installed skill(s) were removed from stack.conf: ${stale[*]}" >&2
+    echo "Re-run with --prune (move to backup) or --prune=delete (permanently delete) to clean them up." >&2
+    return 0
+  fi
+
+  echo ""
+  echo "==> Pruning removed stack skills (${#stale[@]}, mode: $PRUNE_MODE)"
+  for name in "${stale[@]}"; do
+    dst="$DEST_DIR/$name"
+    if $DRY_RUN; then
+      if [[ "$PRUNE_MODE" == "backup" ]]; then
+        echo "  [dry-run] prune (backup) $name -> $BACKUP_DIR/$name"
+      else
+        echo "  [dry-run] prune (delete) $name"
+      fi
+      continue
+    fi
+    if [[ "$PRUNE_MODE" == "backup" ]]; then
+      mkdir -p "$BACKUP_DIR"
+      backup_dst="$BACKUP_DIR/$name"
+      if path_exists "$backup_dst"; then
+        backup_dst="$BACKUP_DIR/$name-$$"
+      fi
+      mv "$dst" "$backup_dst"
+      echo "  [prune:backup] $name -> $backup_dst"
+    else
+      rm -rf "$dst"
+      echo "  [prune:delete] $name"
+    fi
+    PRUNED_NAMES+=("$name")
   done
 }
 
@@ -325,6 +534,7 @@ write_manifest() {
   for rec in "${PREV_RECORDS[@]+"${PREV_RECORDS[@]}"}"; do
     name="${rec%%|*}"
     contains "$name" "${installed_names[@]+"${installed_names[@]}"}" && continue
+    contains "$name" "${PRUNED_NAMES[@]+"${PRUNED_NAMES[@]}"}" && continue
     path_exists "$DEST_DIR/$name" || continue
     all_records+=("$rec")
   done
@@ -340,14 +550,16 @@ write_manifest() {
     echo "  \"updated_at\": \"$TIMESTAMP\","
     echo "  \"skills\": ["
     local i last=$(( ${#all_records[@]} - 1 ))
-    for i in "${!all_records[@]}"; do
-      IFS='|' read -r name src ref <<< "${all_records[$i]}"
-      if [[ $i -lt $last ]]; then
-        echo "    {\"name\": \"$name\", \"source\": \"$src\", \"ref\": \"$ref\"},"
-      else
-        echo "    {\"name\": \"$name\", \"source\": \"$src\", \"ref\": \"$ref\"}"
-      fi
-    done
+    if [[ ${#all_records[@]} -gt 0 ]]; then
+      for i in "${!all_records[@]}"; do
+        IFS='|' read -r name src ref <<< "${all_records[$i]}"
+        if [[ $i -lt $last ]]; then
+          echo "    {\"name\": \"$name\", \"source\": \"$src\", \"ref\": \"$ref\"},"
+        else
+          echo "    {\"name\": \"$name\", \"source\": \"$src\", \"ref\": \"$ref\"}"
+        fi
+      done
+    fi
     echo "  ]"
     echo "}"
   } > "$MANIFEST_PATH.tmp"
@@ -372,6 +584,8 @@ if ! $CUSTOM_ONLY; then
   done
 fi
 
+handle_stale_skills
+
 if $DRY_RUN; then
   echo ""
   echo "  [dry-run] write manifest -> $MANIFEST_PATH"
@@ -385,7 +599,9 @@ CMD_PREFIX="/"
 [[ "$TARGET" == "codex" ]] && CMD_PREFIX='$'
 
 echo ""
-if $CUSTOM_ONLY; then
+if $DRY_RUN; then
+  echo "Dry run complete (no files written)."
+elif $CUSTOM_ONLY; then
   echo "Done (custom skills only)."
 else
   echo "Done! Run ${CMD_PREFIX}stack-help in your IDE to verify, or ${CMD_PREFIX}init-agent-md inside a repo."

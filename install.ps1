@@ -22,12 +22,21 @@
 .PARAMETER IncludeOptional
   Also install skills that overlap the target IDE's built-ins.
 
+.PARAMETER Prune
+  Move previously stack-owned skills removed from stack.conf into
+  <ide dir>\.ai-coding-stack-backups\<timestamp>\ and drop them from the manifest.
+
+.PARAMETER PruneDelete
+  Permanently delete previously stack-owned skills removed from stack.conf and
+  drop them from the manifest.
+
 .PARAMETER DryRun
   Print planned actions without writing any files.
 
 .EXAMPLE
   .\install.ps1 -DryRun
   .\install.ps1 -Target antigravity
+  .\install.ps1 -Target antigravity -Prune
   .\install.ps1 -Target claude -CustomOnly
 #>
 [CmdletBinding()]
@@ -38,6 +47,10 @@ param(
   [switch]$CustomOnly,
 
   [switch]$IncludeOptional,
+
+  [switch]$Prune,
+
+  [switch]$PruneDelete,
 
   [switch]$DryRun
 )
@@ -50,6 +63,11 @@ function Fail([string]$Message) {
   exit 1
 }
 
+if ($Prune -and $PruneDelete) {
+  Fail "specify either -Prune or -PruneDelete, not both"
+}
+$PruneMode = if ($PruneDelete) { "delete" } elseif ($Prune) { "backup" } else { "none" }
+
 $ConfigFile = Join-Path $PSScriptRoot "stack.conf"
 if (-not (Test-Path -LiteralPath $ConfigFile)) {
   Fail "catalog file not found at $ConfigFile"
@@ -59,7 +77,29 @@ if (-not (Test-Path -LiteralPath $ConfigFile)) {
 $CustomSkills = New-Object System.Collections.Generic.List[string]
 $Repos = New-Object System.Collections.Generic.List[hashtable]
 $RepoSkills = @{}
+$PendingSkills = New-Object System.Collections.Generic.List[hashtable]
 $BuiltinOverlaps = @{}
+$SeenSkills = New-Object System.Collections.Generic.HashSet[string]
+
+function Assert-SafeName([string]$Value, [string]$Kind) {
+  if ([string]::IsNullOrWhiteSpace($Value) -or $Value -eq "." -or $Value -eq ".." -or $Value -notmatch '^[A-Za-z0-9._-]+$') {
+    Fail "invalid $Kind name '$Value' in $ConfigFile"
+  }
+}
+
+function Assert-RelPath([string]$Value, [string]$Kind) {
+  if ([string]::IsNullOrWhiteSpace($Value) -or $Value.StartsWith("/") -or $Value.StartsWith("\") -or [System.IO.Path]::IsPathRooted($Value) -or $Value -match '^[A-Za-z]:' -or $Value -match '(^|[\\/])\.\.([\\/]|$)') {
+    Fail "invalid $Kind path '$Value' in $ConfigFile"
+  }
+}
+
+function Assert-CommitSha([string]$Value) {
+  if ($Value -cnotmatch '^[0-9a-f]{40}$') {
+    Fail "invalid pinned commit SHA '$Value' in $ConfigFile (expected 40 lowercase hex chars)"
+  }
+}
+
+$ValidTargets = @("antigravity", "claude", "cursor", "codex")
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
 foreach ($RawLine in ([System.IO.File]::ReadAllText($ConfigFile, $Utf8NoBom) -split "`r?`n")) {
@@ -68,25 +108,44 @@ foreach ($RawLine in ([System.IO.File]::ReadAllText($ConfigFile, $Utf8NoBom) -sp
   $Parts = $Line -split "\|"
   switch ($Parts[0]) {
     "custom" {
+      if ($Parts.Count -ne 2) { Fail "malformed custom record in ${ConfigFile}: $Line" }
+      Assert-SafeName $Parts[1] "custom skill"
+      if (-not $SeenSkills.Add($Parts[1])) { Fail "duplicate skill '$($Parts[1])' in $ConfigFile" }
       $CustomSkills.Add($Parts[1])
     }
     "repo" {
+      if ($Parts.Count -ne 4 -or -not $Parts[2] -or -not $Parts[3]) { Fail "malformed repo record in ${ConfigFile}: $Line" }
+      Assert-SafeName $Parts[1] "repo label"
+      Assert-CommitSha $Parts[3]
+      if ($RepoSkills.ContainsKey($Parts[1])) { Fail "duplicate repo label '$($Parts[1])' in $ConfigFile" }
       $Repos.Add(@{ Label = $Parts[1]; Repo = $Parts[2]; Ref = $Parts[3] })
       $RepoSkills[$Parts[1]] = [ordered]@{}
     }
     "skill" {
-      if (-not $RepoSkills.ContainsKey($Parts[1])) {
-        Fail "skill '$($Parts[2])' references unknown repo '$($Parts[1])' in $ConfigFile"
-      }
-      $RepoSkills[$Parts[1]][$Parts[2]] = $Parts[3]
+      if ($Parts.Count -ne 4) { Fail "malformed skill record in ${ConfigFile}: $Line" }
+      Assert-SafeName $Parts[1] "repo label"
+      Assert-SafeName $Parts[2] "skill"
+      Assert-RelPath $Parts[3] "skill"
+      if (-not $SeenSkills.Add($Parts[2])) { Fail "duplicate skill '$($Parts[2])' in $ConfigFile" }
+      $PendingSkills.Add(@{ Repo = $Parts[1]; Name = $Parts[2]; Path = $Parts[3] })
     }
     "overlap" {
+      if ($Parts.Count -ne 4 -or -not $Parts[1] -or -not $Parts[3]) { Fail "malformed overlap record in ${ConfigFile}: $Line" }
+      if ($ValidTargets -notcontains $Parts[1]) { Fail "unsupported target '$($Parts[1])' in $ConfigFile (expected: antigravity, claude, cursor, codex)" }
+      Assert-SafeName $Parts[2] "overlap skill"
       $BuiltinOverlaps["$($Parts[1]):$($Parts[2])"] = $Parts[3]
     }
     default {
       Fail "unknown record type '$($Parts[0])' in $ConfigFile"
     }
   }
+}
+
+foreach ($Entry in $PendingSkills) {
+  if (-not $RepoSkills.ContainsKey($Entry.Repo)) {
+    Fail "skill '$($Entry.Name)' references unknown repo '$($Entry.Repo)' in $ConfigFile"
+  }
+  $RepoSkills[$Entry.Repo][$Entry.Name] = $Entry.Path
 }
 
 # Paths use forward slashes: Windows accepts them everywhere, and it keeps the
@@ -117,20 +176,51 @@ function Test-PathExists([string]$Path) {
   return $null -ne (Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue)
 }
 
+# Removes a file, directory, or symlink/junction safely on both PS 5.1 and PS 7+.
+function Remove-ExistingPath([string]$Path) {
+  $Item = Get-Item -LiteralPath $Path -Force
+  if ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+    if ($Item.PSIsContainer) {
+      [System.IO.Directory]::Delete($Path)
+    }
+    else {
+      [System.IO.File]::Delete($Path)
+    }
+  }
+  else {
+    Remove-Item -LiteralPath $Path -Recurse -Force
+  }
+}
+
 # Skills recorded by a previous run are "owned" and can be replaced in place.
-$PreviousEntries = @()
+$PreviousEntries = New-Object System.Collections.Generic.List[pscustomobject]
 if (Test-Path -LiteralPath $ManifestPath) {
   try {
     $ParsedManifest = [System.IO.File]::ReadAllText($ManifestPath, $Utf8NoBom) | ConvertFrom-Json
     if ($ParsedManifest -and ($ParsedManifest.PSObject.Properties.Name -contains "skills")) {
-      $PreviousEntries = @($ParsedManifest.skills | Where-Object { $_ -and ($_.PSObject.Properties.Name -contains "name") })
+      foreach ($Item in @($ParsedManifest.skills)) {
+        if (-not $Item) { continue }
+        $PropNames = @($Item.PSObject.Properties.Name)
+        if ($PropNames -notcontains "name" -or [string]::IsNullOrWhiteSpace("$($Item.name)")) { continue }
+        $ItemName = "$($Item.name)"
+        if ($ItemName -eq "." -or $ItemName -eq ".." -or $ItemName -notmatch '^[A-Za-z0-9._-]+$') {
+          Write-Warning "Ignoring unsafe skill name '$ItemName' in $ManifestPath"
+          continue
+        }
+        $PreviousEntries.Add([pscustomobject]@{
+          name   = $ItemName
+          source = if ($PropNames -contains "source") { "$($Item.source)" } else { "" }
+          ref    = if ($PropNames -contains "ref") { "$($Item.ref)" } else { "" }
+        })
+      }
     }
   }
   catch {
     Write-Warning "Ignoring unreadable manifest at ${ManifestPath}: $_"
   }
 }
-$OwnedNames = @($PreviousEntries | ForEach-Object { $_.name })
+$OwnedNames = New-Object System.Collections.Generic.HashSet[string]
+foreach ($Entry in $PreviousEntries) { [void]$OwnedNames.Add($Entry.name) }
 
 $ManifestEntries = New-Object System.Collections.ArrayList
 # Stage lazily next to the skills dir (not in %TEMP%): Move-Item cannot move
@@ -172,7 +262,7 @@ function Install-Skill {
   }
 
   $Dst = Join-Path $DestDir $Name
-  $Owned = $OwnedNames -contains $Name
+  $Owned = $OwnedNames.Contains($Name)
   $DstExists = Test-PathExists $Dst
 
   if ($DryRun) {
@@ -192,17 +282,33 @@ function Install-Skill {
   New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
   if ($DstExists) {
     if ($Owned) {
-      Remove-Item -LiteralPath $Dst -Recurse -Force
+      Remove-ExistingPath $Dst
     }
     else {
       New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
-      Move-Item -LiteralPath $Dst -Destination (Join-Path $BackupDir $Name)
-      Write-Host "  [backup] existing $Name -> $(Join-Path $BackupDir $Name)"
+      $BackupDst = Join-Path $BackupDir $Name
+      if (Test-PathExists $BackupDst) {
+        $BackupDst = Join-Path $BackupDir ("$Name-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 6))
+      }
+      $DstItem = Get-Item -LiteralPath $Dst -Force
+      if ($DstItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        if ($DstItem.PSIsContainer) {
+          [System.IO.Directory]::Move($Dst, $BackupDst)
+        }
+        else {
+          [System.IO.File]::Move($Dst, $BackupDst)
+        }
+      }
+      else {
+        Move-Item -LiteralPath $Dst -Destination $BackupDst
+      }
+      Write-Host "  [backup] existing $Name -> $BackupDst"
     }
   }
   Move-Item -LiteralPath $Staged -Destination $Dst
   Write-Host "  installed $Name"
 
+  [void]$OwnedNames.Add($Name)
   [void]$ManifestEntries.Add([ordered]@{ name = $Name; source = $SourceLabel; ref = $Ref })
 }
 
@@ -229,16 +335,18 @@ function Install-FromRepo([hashtable]$Upstream) {
 
   Write-Host ""
   Write-Host "==> Fetching curated skills from $Label @ $($Ref.Substring(0, 7)) ($($Skills.Count))"
+  if ($Skills.Count -eq 0) { return }
 
   $CloneDir = ""
   if (-not $DryRun) {
     Ensure-TmpDir
     $CloneDir = Join-Path $script:TmpDir "src/$Label"
+    $SparsePaths = @($Skills.Values)
     try {
       Invoke-Git @("-c", "init.defaultBranch=main", "init", "--quiet", $CloneDir) | Out-Null
       Invoke-Git @("-C", $CloneDir, "remote", "add", "origin", $Upstream.Repo) | Out-Null
       Invoke-Git @("-C", $CloneDir, "fetch", "--quiet", "--depth", "1", "--filter=blob:none", "origin", $Ref) | Out-Null
-      Invoke-Git @("-C", $CloneDir, "sparse-checkout", "set", "skills") | Out-Null
+      Invoke-Git (@("-C", $CloneDir, "sparse-checkout", "set", "--") + $SparsePaths) | Out-Null
       Invoke-Git @("-C", $CloneDir, "-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD") | Out-Null
     }
     catch {
@@ -254,6 +362,69 @@ function Install-FromRepo([hashtable]$Upstream) {
   }
 }
 
+$PrunedNames = New-Object System.Collections.Generic.HashSet[string]
+
+function Move-ToBackup([string]$Path, [string]$Name) {
+  New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
+  $BackupDst = Join-Path $BackupDir $Name
+  if (Test-PathExists $BackupDst) {
+    $BackupDst = Join-Path $BackupDir ("$Name-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 6))
+  }
+  $Item = Get-Item -LiteralPath $Path -Force
+  if ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+    if ($Item.PSIsContainer) {
+      [System.IO.Directory]::Move($Path, $BackupDst)
+    }
+    else {
+      [System.IO.File]::Move($Path, $BackupDst)
+    }
+  }
+  else {
+    Move-Item -LiteralPath $Path -Destination $BackupDst
+  }
+  return $BackupDst
+}
+
+function Invoke-HandleStaleSkills {
+  $Stale = New-Object System.Collections.Generic.List[string]
+  foreach ($Old in $PreviousEntries) {
+    if ($SeenSkills.Contains($Old.name)) { continue }
+    if (-not (Test-PathExists (Join-Path $DestDir $Old.name))) { continue }
+    $Stale.Add($Old.name)
+  }
+  if ($Stale.Count -eq 0) { return }
+
+  if ($PruneMode -eq "none") {
+    Write-Warning "$($Stale.Count) previously installed skill(s) were removed from stack.conf: $($Stale -join ', ')"
+    Write-Warning "Re-run with -Prune (move to backup) or -PruneDelete (permanently delete) to clean them up."
+    return
+  }
+
+  Write-Host ""
+  Write-Host "==> Pruning removed stack skills ($($Stale.Count), mode: $PruneMode)"
+  foreach ($Name in $Stale) {
+    $Dst = Join-Path $DestDir $Name
+    if ($DryRun) {
+      if ($PruneMode -eq "backup") {
+        Write-Host "  [dry-run] prune (backup) $Name -> $(Join-Path $BackupDir $Name)"
+      }
+      else {
+        Write-Host "  [dry-run] prune (delete) $Name"
+      }
+      continue
+    }
+    if ($PruneMode -eq "backup") {
+      $BackupDst = Move-ToBackup $Dst $Name
+      Write-Host "  [prune:backup] $Name -> $BackupDst"
+    }
+    else {
+      Remove-ExistingPath $Dst
+      Write-Host "  [prune:delete] $Name"
+    }
+    [void]$PrunedNames.Add($Name)
+  }
+}
+
 function Write-Manifest {
   # Carry over prior stack-owned entries still present on disk (e.g. during -CustomOnly).
   $InstalledNames = @($ManifestEntries | ForEach-Object { $_.name })
@@ -261,6 +432,7 @@ function Write-Manifest {
 
   foreach ($Old in $PreviousEntries) {
     if ($InstalledNames -contains $Old.name) { continue }
+    if ($PrunedNames.Contains($Old.name)) { continue }
     if (-not (Test-PathExists (Join-Path $DestDir $Old.name))) { continue }
     $Obj = [pscustomobject]@{ name = $Old.name; source = $Old.source; ref = $Old.ref }
     $Lines.Add(($Obj | ConvertTo-Json -Compress -Depth 3))
@@ -296,6 +468,8 @@ try {
     foreach ($Upstream in $Repos) { Install-FromRepo $Upstream }
   }
 
+  Invoke-HandleStaleSkills
+
   if (-not $DryRun) {
     Write-Manifest
     $ManifestWritten = $true
@@ -324,7 +498,10 @@ else {
 $CmdPrefix = if ($Target -eq "codex") { "$" } else { "/" }
 
 Write-Host ""
-if ($CustomOnly) {
+if ($DryRun) {
+  Write-Host "Dry run complete (no files written)."
+}
+elseif ($CustomOnly) {
   Write-Host "Done (custom skills only)."
 }
 else {
