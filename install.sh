@@ -3,7 +3,7 @@ set -euo pipefail
 
 # ai-coding-stack installer
 # Reads stack.conf, copies custom skills from this repo, and fetches curated
-# skills from pinned upstream commits into your IDE's global skills directory.
+# skills from pinned upstream commits into your coding agent's global skills directory.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_FILE="$SCRIPT_DIR/stack.conf"
@@ -20,13 +20,13 @@ usage() {
 Usage: ./install.sh [options]
 
 Options:
-  --target <ide>       Target IDE skills directory (also accepts --target=<ide>):
+  --target <agent>     Target coding agent skills directory (also accepts --target=<agent>):
                          antigravity  -> ~/.gemini/config/skills  (default)
                          claude       -> ~/.claude/skills
                          cursor       -> ~/.cursor/skills
                          codex        -> ~/.agents/skills
   --custom-only        Install only custom skills from this repo (skip upstream fetch)
-  --include-optional   Also install skills that overlap the target IDE's built-ins
+  --include-optional   Also install skills that overlap the target agent's built-ins
   --prune[=backup|delete]
                        Clean up previously stack-owned skills removed from stack.conf:
                          --prune / --prune=backup  move to .ai-coding-stack-backups/
@@ -36,7 +36,7 @@ Options:
   -h, --help           Show this help message
 
 Existing skills with the same name that were not installed by ai-coding-stack
-are moved to <ide dir>/.ai-coding-stack-backups/<timestamp>/ instead of deleted.
+are moved to <agent dir>/.ai-coding-stack-backups/<timestamp>/ instead of deleted.
 EOF
 }
 
@@ -262,7 +262,7 @@ if ! $DRY_RUN && ! $CUSTOM_ONLY && ! command -v git >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Target IDE: $TARGET"
+echo "Target agent: $TARGET"
 echo "Destination: $DEST_DIR"
 $DRY_RUN && echo "[dry-run] No files will be written."
 
@@ -604,5 +604,5 @@ if $DRY_RUN; then
 elif $CUSTOM_ONLY; then
   echo "Done (custom skills only)."
 else
-  echo "Done! Run ${CMD_PREFIX}stack-help in your IDE to verify, or ${CMD_PREFIX}init-agent-md inside a repo."
+  echo "Done! Run ${CMD_PREFIX}skill-help in your coding agent to verify, or ${CMD_PREFIX}init-agent-md inside a repo."
 fi

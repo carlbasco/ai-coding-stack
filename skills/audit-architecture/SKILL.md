@@ -2,9 +2,10 @@
 name: audit-architecture
 description: >-
   Only run when explicitly asked to audit architecture. Performs a
-  non-destructive survey of the codebase (or a target subsystem) for shallow
-  modules, pass-through layers, and weak seams, then outputs a Markdown +
-  Mermaid report of high-leverage deepening refactors.
+  non-destructive survey of a target subsystem or recent git-churn hotspots for
+  shallow modules, pass-through layers, and weak seams, then outputs a report
+  (Markdown in chat by default, or optional Markdown file / Tailwind + Mermaid
+  HTML report) of high-leverage deepening refactors.
 disable-model-invocation: true
 ---
 
@@ -20,9 +21,7 @@ Survey the codebase for structural decay and propose high-leverage **deepening**
 
 ## Step 1: Scope & Codebase Survey
 - If the user named a subsystem, directory, or pain point, scope the scan there.
-- Otherwise, map the **overall module structure** first:
-  - On small or medium repos (or when asked for a full audit), survey the codebase overall.
-  - On large repos, use recent git churn (`git log --since="90 days ago" --name-only --pretty=format:`, falling back to the last 50 commits if empty) to prioritize which actively changing hotspots to inspect deeply first.
+- Otherwise, use recent `git log` churn (`git log --since="90 days ago" --name-only --pretty=format:`, falling back to the last 50 commits if empty) to locate the most actively changing hotspots, then map the module structure around them. (If the repo has no git history, survey the overall module structure directly.)
 
 ## Step 2: Identify Candidates & Apply the Deletion Test
 Look for:
@@ -36,11 +35,14 @@ Filter every candidate through the **Deletion Test**:
 
 Drop any candidate that only moves complexity around without reducing it. Rank the top **3–5 highest-leverage** opportunities.
 
-## Step 3: Present the Markdown Report
-Output a concise report directly in chat (no temp HTML files):
+## Step 3: Present the Report
+Choose the output format based on what the user requested:
+- **Default (in chat):** Output a concise Markdown + Mermaid report directly in chat.
+- **Markdown file (`md file`):** Write the Markdown + Mermaid report to a file (default: OS temp dir, e.g. `/tmp/architecture-audit-<repo>.md`, or a user-specified path) and share the path.
+- **HTML report (`html`):** Write a single self-contained HTML file using Tailwind CSS and Mermaid via CDN (clean candidate cards with recommendation badges and before/after Mermaid diagrams) to the OS temp dir (e.g. `/tmp/architecture-audit-<repo>.html`) and share the path so the user can open it in a browser.
 
-For each candidate:
-1. **Title & Priority** (`High` / `Medium` / `Low`)
+Include for each candidate:
+1. **Title & Recommendation** (`Strong` / `Worth exploring` / `Speculative`)
 2. **Hotspot Files** (exact paths)
 3. **The Friction** — What makes this shallow, leaky, or hard to change/test
 4. **Proposed Deepening** — Concrete interface/seam change + a short **before/after Mermaid diagram** when structural
@@ -50,4 +52,4 @@ For each candidate:
 End by asking:
 *"Which candidate (if any) would you like to drill into and plan? I won't modify any code until you pick one."*
 
-Once the user picks a candidate, clarify constraints, edge cases, and test strategy together before switching to implementation.
+Once the user picks a candidate, surface the 2–3 key design trade-offs, boundary constraints, and test seams to align on before switching to implementation.

@@ -4,13 +4,13 @@
 
 .DESCRIPTION
   Reads stack.conf, copies custom skills from this repo, and fetches curated
-  skills from pinned upstream commits into your IDE's global skills directory.
+  skills from pinned upstream commits into your coding agent's global skills directory.
 
   Existing skills with the same name that were not installed by ai-coding-stack
-  are moved to <ide dir>\.ai-coding-stack-backups\<timestamp>\ instead of deleted.
+  are moved to <agent dir>\.ai-coding-stack-backups\<timestamp>\ instead of deleted.
 
 .PARAMETER Target
-  Target IDE skills directory:
+  Target coding agent skills directory:
     antigravity -> $HOME\.gemini\config\skills  (default)
     claude      -> $HOME\.claude\skills
     cursor      -> $HOME\.cursor\skills
@@ -20,11 +20,11 @@
   Install only custom skills from this repo (skip upstream fetch).
 
 .PARAMETER IncludeOptional
-  Also install skills that overlap the target IDE's built-ins.
+  Also install skills that overlap the target agent's built-ins.
 
 .PARAMETER Prune
   Move previously stack-owned skills removed from stack.conf into
-  <ide dir>\.ai-coding-stack-backups\<timestamp>\ and drop them from the manifest.
+  <agent dir>\.ai-coding-stack-backups\<timestamp>\ and drop them from the manifest.
 
 .PARAMETER PruneDelete
   Permanently delete previously stack-owned skills removed from stack.conf and
@@ -167,7 +167,7 @@ if (-not $DryRun -and -not $CustomOnly -and -not (Get-Command git -ErrorAction S
   Fail "git is required to fetch upstream skills (or pass -CustomOnly)."
 }
 
-Write-Host "Target IDE: $Target"
+Write-Host "Target agent: $Target"
 Write-Host "Destination: $DestDir"
 if ($DryRun) { Write-Host "[dry-run] No files will be written." }
 
@@ -505,5 +505,5 @@ elseif ($CustomOnly) {
   Write-Host "Done (custom skills only)."
 }
 else {
-  Write-Host "Done! Run ${CmdPrefix}stack-help in your IDE to verify, or ${CmdPrefix}init-agent-md inside a repo."
+  Write-Host "Done! Run ${CmdPrefix}skill-help in your coding agent to verify, or ${CmdPrefix}init-agent-md inside a repo."
 }

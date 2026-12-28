@@ -31,4 +31,4 @@ Apply alongside `../languages/typescript.md`. Official `tsconfig.json` (`angular
 | `@angular-eslint/template/prefer-self-closing-tags` | v16.2+ | `warn` | Verbose empty component tags |
 | `@angular-eslint/template/prefer-control-flow` | v17+ | `error` | Legacy `*ngIf` / `*ngFor` / `*ngSwitch` |
 
-*(Do not enable `@angular-eslint/template/no-call-expression` on Signal codebases: the template parser lacks TypeScript type info and flags signal reads like `user()` unless a naming prefix/suffix is enforced. Rely on `angular-idioms` to avoid impure method calls in templates.)*
+*(Do not enable `@angular-eslint/template/no-call-expression` on Signal codebases: the template parser lacks TypeScript type info and flags signal reads like `user()` unless a naming prefix/suffix is enforced. Catch impure template method calls in code review instead.)*
