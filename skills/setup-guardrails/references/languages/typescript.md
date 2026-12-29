@@ -21,7 +21,7 @@ Official `tsconfig.json` compiler flags and official ESLint (`typescript-eslint`
 | `@typescript-eslint/no-explicit-any` | No | `error` | — | Falling back to `any` |
 | `@typescript-eslint/no-non-null-assertion` | No | `error` | — | Lazy `!` instead of proper narrowing |
 | `@typescript-eslint/consistent-type-assertions` | No | `error` | `{ assertionStyle: 'as', objectLiteralTypeAssertions: 'never' }` | `{ ... } as Type` object-literal casts |
-| `@typescript-eslint/no-unused-vars` | No | `error` | `{ argsIgnorePattern: '^_', varsIgnorePattern: '^_' }` | Dead variables/imports left behind by edits |
+| `@typescript-eslint/no-unused-vars` | No | `error` | `'no-unused-vars': 'off'`; `{ argsIgnorePattern: '^_', varsIgnorePattern: '^_' }` | Dead variables/imports left behind by edits |
 | `eqeqeq` | No | `error` | `'always'` | Loose `==` / `!=` coercion bugs |
 | `@typescript-eslint/no-floating-promises` | Yes | `error` | — | Unawaited async calls failing silently |
 | `@typescript-eslint/no-misused-promises` | Yes | `error` | — | Passing `async` callbacks where `void` is expected |

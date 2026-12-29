@@ -13,24 +13,24 @@ Interactively audit and append official compiler and lint guardrails for this re
 
 ## Step 1: Detect Stack, Versions & Existing Config
 Inspect the repository root (and workspace config if monorepo):
-1. Read `package.json` to detect installed versions of `typescript`, `@angular/core`, `eslint`, `typescript-eslint`, and `angular-eslint` (or `@angular-eslint/*`).
+1. Read `package.json` to detect installed versions of `typescript`, `@angular/core`, `eslint`, `typescript-eslint` (or `@typescript-eslint/eslint-plugin`), and `angular-eslint` (or `@angular-eslint/*`).
 2. Read existing compiler and lint configs:
    - `tsconfig.json` (and `tsconfig.app.json` / `tsconfig.base.json` if present)
    - `eslint.config.mjs` / `eslint.config.js` / `eslint.config.ts` (flat config) or `.eslintrc.*` (legacy)
-3. Note whether ESLint uses flat config or legacy config, and whether type-checked linting (`parserOptions.projectService` or `parserOptions.project`) is enabled.
+3. Note whether ESLint (`eslint`, `typescript-eslint` / `@typescript-eslint/eslint-plugin`, `angular-eslint` / `@angular-eslint/*`) is installed, whether it uses flat config or legacy config, and whether type-checked linting (`parserOptions.projectService` or `parserOptions.project`) is enabled. If ESLint (or the relevant official ESLint plugin) is not installed, skip the ESLint section in Steps 2–4 and audit `tsconfig.json` only.
 
 ## Step 2: Load Matching Reference Checklists
-Load only the files under `references/` that match this repository's detected stack:
+Load only the files under this skill's `references/` directory that match this repository's detected stack:
 - `references/languages/<lang>.md` (e.g., `references/languages/typescript.md`)
 - `references/frameworks/<framework>.md` (e.g., `references/frameworks/angular.md`)
 
-If no matching reference files exist for the detected stack, tell the user which languages/frameworks currently have checklists under `references/` and stop without modifying any files.
+If no matching reference files exist for the detected stack, tell the user which languages/frameworks currently have checklists under this skill's `references/` directory and stop without modifying any files.
 
 Filter the combined checklists:
-- **Exclude** any flag or rule requiring a newer compiler, framework, or ESLint plugin version (`typescript`, `@angular/core`, `typescript-eslint`, `angular-eslint`) than what is installed in `package.json`.
+- **Exclude** any flag or rule requiring a newer compiler, framework, or ESLint plugin version (`typescript`, `@angular/core`, `typescript-eslint` / `@typescript-eslint/eslint-plugin`, `angular-eslint` / `@angular-eslint/*`) than what is installed in `package.json`.
 - **Exclude** flags and rules that are already configured at the same or stricter level (note them briefly as already active).
 - **Stick to official tooling only** (`tsconfig.json`, built-in ESLint, `typescript-eslint`, `angular-eslint`). Do not recommend or install third-party lint plugins.
-- If a rule requires type-checked linting (`projectService: true`) and the repo doesn't have it enabled yet, mark it clearly so the user knows.
+- If a rule requires type-checked linting (`projectService: true` or `parserOptions.project`) and the repo doesn't have it enabled yet, mark it clearly so the user knows.
 
 ## Step 3: Present Selectable Checklist
 Show a concise preview grouped into two sections:

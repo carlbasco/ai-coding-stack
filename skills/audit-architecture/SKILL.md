@@ -39,7 +39,7 @@ Drop any candidate that only moves complexity around without reducing it. Rank t
 Choose the output format based on what the user requested:
 - **Default (in chat):** Output a concise Markdown + Mermaid report directly in chat.
 - **Markdown file (`md file`):** Write the Markdown + Mermaid report to a file (default: OS temp dir, e.g. `/tmp/architecture-audit-<repo>.md`, or a user-specified path) and share the path.
-- **HTML report (`html`):** Write a single self-contained HTML file using Tailwind CSS and Mermaid via CDN (clean candidate cards with recommendation badges and before/after Mermaid diagrams) to the OS temp dir (e.g. `/tmp/architecture-audit-<repo>.html`) and share the path so the user can open it in a browser.
+- **HTML report (`html`):** Write a single HTML file (Tailwind CSS and Mermaid via CDN, with clean candidate cards, recommendation badges, and before/after Mermaid diagrams) to the OS temp dir (e.g. `/tmp/architecture-audit-<repo>.html`, or a user-specified path) and share the path so the user can open it in a browser.
 
 Include for each candidate:
 1. **Title & Recommendation** (`Strong` / `Worth exploring` / `Speculative`)
