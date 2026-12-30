@@ -50,4 +50,4 @@ After confirmation:
 - **Multi-tsconfig Angular workspaces:** Put `angularCompilerOptions` in the Angular project's `tsconfig.json` (not a shared monorepo `tsconfig.base.json`) and verify `tsconfig.app.json` does not override the chosen flags.
 
 ## Step 5: Optional Verification
-Offer to run the repository's typecheck and lint commands (e.g., `tsc --noEmit`, `ng lint`, or `npm run lint`) so the user can see any newly surfaced errors or warnings immediately.
+Offer to run the repository's typecheck and lint commands (e.g., `tsc --noEmit`, `ng lint`, or `npm run lint`) so the user can see any newly surfaced errors or warnings immediately. For Angular, use `ng build` as the typecheck: plain `tsc` does not check templates, and a root `tsconfig.json` with `"files": []` makes `tsc --noEmit` pass without checking any app code.

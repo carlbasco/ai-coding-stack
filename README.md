@@ -9,7 +9,7 @@ A lean, agent-agnostic collection of AI coding skills, `AGENTS.md` templates, an
 Curates 13 high-signal skills (4 custom + 7 from `backnotprop/pstack` + 2 from `mattpocock/skills`) built for modern frontier coding models. It skips meta-orchestrators, textbook prompt bloat, and broken upstream dependencies.
 
 - **Tooling over prose:** Enforces mechanical rules in `tsconfig.json` and official ESLint via `/setup-guardrails` instead of repeating them in prompts.
-- **Out of your way by default:** All 13 skills are installed as manual-only (`disable-model-invocation: true`, or `agents/openai.yaml` on Codex), so heavy workflows never misfire on casual prompts.
+- **Out of your way by default:** All 13 skills are installed as manual-only (`disable-model-invocation: true`, or `agents/openai.yaml` on Codex), so heavy workflows don't misfire on casual prompts. Antigravity's docs do not list this setting, so skills may still start on their own there.
 - **Lean per-repo templates:** Ready-to-use ~15-line `AGENTS.md` and `COMMUNICATION_STYLE.md` templates under `templates/`—no skill routing tables.
 - **Script-free setup:** See [INSTALL.md](./INSTALL.md) for agent/manual install rules.
 

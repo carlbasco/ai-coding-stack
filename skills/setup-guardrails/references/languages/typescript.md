@@ -32,5 +32,5 @@ Official `tsconfig.json` compiler flags and official ESLint (`typescript-eslint`
 | `@typescript-eslint/no-unsafe-call` | Yes | `warn` | — | Calling `any`-typed values |
 | `@typescript-eslint/no-unnecessary-condition` | Yes | `warn` | — | Redundant null checks & dead branches |
 | `@typescript-eslint/prefer-nullish-coalescing` | Yes | `warn` | — | `\|\|` clobbering `0`, `""`, or `false` |
-| `@typescript-eslint/consistent-type-imports` | No | `warn` | — | Runtime imports for type-only symbols |
+| `@typescript-eslint/consistent-type-imports` | No | `warn` | Angular with constructor injection: skip, or do not autofix. It can turn an injected class into a type-only import, which breaks injection. | Runtime imports for type-only symbols |
 | `@typescript-eslint/no-deprecated` | Yes | `warn` | `typescript-eslint` v8.3+ | AI emitting deprecated APIs from older training data |
